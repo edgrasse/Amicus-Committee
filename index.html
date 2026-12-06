@@ -44,6 +44,13 @@ nav{background:var(--navy-2)}
 main{max-width:1200px;margin:0 auto;padding:20px 16px 40px}
 footer{max-width:1200px;margin:0 auto;padding:0 16px 30px;color:var(--muted);font-size:12px}
 .bar{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.blist{border:1px solid var(--line);border-radius:8px;max-height:52vh;overflow:auto}
+.brow{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.brow:last-child{border-bottom:none}
+.brow .bcase{flex:1;min-width:0}
+.brow select{flex:0 0 auto;width:auto;max-width:100%}
+.brow select.tie{border-color:var(--no)}
+@media(max-width:560px){.brow{flex-wrap:wrap}.brow .bcase{flex:1 1 calc(100% - 40px)}.brow select{margin-left:28px}}
 .bar h2{margin:0;font-size:20px}
 .bar .sp{flex:1}
 .hint{color:var(--muted);font-size:13px}
@@ -239,11 +246,15 @@ td.anote{max-width:260px;font-size:13px;white-space:pre-wrap}
    Comments on Status Board cases (anyone; edit own; Chair deletes). Cases to
    Watch now below the open cases. Optional note on every deletion, shown in
    the Archive (Worker Session 9; run Amicus_v1.9.0_Migration.sql first).
+   v1.10.0: "Generate Board Report" (Chair, Case Review): pick several open
+   cases, check In favor / Against, get one draft email to the Board (AI short
+   summaries; names, dates and vote counts from the app). Copy or open email.
+   Nothing is saved or moved (Worker Session 10; no database change).
    No keys in this file. Every permission is enforced by the Worker;
    hiding buttons here is only for convenience.
    ============================================================ */
-const APP_VERSION = '1.9.0';
-const BUILD_DATE  = 'Nov 25, 2026';
+const APP_VERSION = '1.10.0';
+const BUILD_DATE  = 'Dec 6, 2026';
 // Court choices (the field also accepts typed text for anything else)
 const COURTS = ['Illinois Supreme Court', 'Illinois Appellate Court', 'U.S. Supreme Court',
   'U.S. Court of Appeals for the Seventh Circuit'];
@@ -495,7 +506,7 @@ const lockedCase = c => c.vote_deadline && today() > c.vote_deadline;
 function renderReview(){
   const R = S.review, ix = reviewIndex();
   return `<div class="bar"><h2>Case Review</h2><span class="hint">Click a case to expand it.</span>
-    <div class="sp"></div>${isChair() ? `<button class="btn pri" onclick="newCaseChooser()">+ New Case</button>` : ''}</div>
+    <div class="sp"></div>${isChair() ? `${R.cases.length ? `<button class="btn" onclick="batchReportModal()">Generate Board Report</button>` : ''}<button class="btn pri" onclick="newCaseChooser()">+ New Case</button>` : ''}</div>
     <div class="section-title">Open for comment and vote <span class="count">${R.cases.length}</span></div>
     ${R.cases.length ? R.cases.map(c => caseCard(c, ix)).join('') : '<div class="empty">No cases are open for review right now.</div>'}
     ${renderWatch(ix)}
@@ -861,6 +872,65 @@ async function discardStaged(list){
   if (paths.length) { try { await api('discardStaging', { staging_paths: paths }); } catch(e) { /* the weekly clean-up removes leftovers */ } }
 }
 function cancelCaseModal(){ const s = S.staged; S.staged = null; closeModal(); discardStaged(s); }
+
+/* ---- v1.10.0: Generate Board Report — one draft email to the Board for several cases.
+   Step 1: tick cases, check In favor / Against (Yes > No; ties must be chosen).
+   Step 2: edit the draft, Copy or Open email (BCC Board + synopsis users). Nothing is saved or moved. ---- */
+function batchReportModal(){
+  const ix = reviewIndex(), voters = S.review.members.length;
+  const rows = S.review.cases.map(c => {
+    const t = tallyOf(ix.votes[c.id]), auto = t.yes > t.no ? 'favor' : t.no > t.yes ? 'against' : '';
+    const dateTxt = c.case_type === 'pla' ? (c.pla_granted ? 'PLA granted ' + fmtDate(c.pla_granted) : 'PLA date not set') : (c.date_received ? 'Request received ' + fmtDate(c.date_received) : 'Request');
+    const missing = Math.max(0, voters - t.total);
+    return `<div class="brow" data-id="${c.id}">
+      <label class="bpick"><input type="checkbox" class="br_on" checked></label>
+      <div class="bcase"><b>${esc(c.case_name)}</b><div class="hint">${esc(dateTxt)} · ${t.yes} Yes / ${t.no} No${t.abstain ? ' / ' + t.abstain + ' Abst.' : ''}${t.recuse ? ' / ' + t.recuse + ' Rec.' : ''}${missing ? ` · <span style="color:var(--no)">${missing} not voted</span>` : ''}</div></div>
+      <select class="br_res${auto ? '' : ' tie'}" onchange="this.classList.toggle('tie',!this.value)"><option value="" ${auto ? '' : 'selected'}>Tie — choose…</option><option value="favor" ${auto === 'favor' ? 'selected' : ''}>In favor</option><option value="against" ${auto === 'against' ? 'selected' : ''}>Against</option></select>
+    </div>`;
+  }).join('');
+  openModal(`<h3>Generate Board Report</h3>
+    <p class="hint" style="margin-top:0">Choose the cases to report. The result is set from the vote (more Yes than No = In favor; Abstain and Recuse don’t count) — change any of them before drafting. Nothing is saved or moved; you still finalize each case separately.</p>
+    <div class="blist">${rows}</div>
+    <div class="mfoot"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="draftBatchReport(this)">Write draft</button></div>`);
+}
+function draftBatchReport(btn){
+  const items = [...document.querySelectorAll('.brow')].filter(r => r.querySelector('.br_on').checked)
+    .map(r => ({ case_id: r.dataset.id, result: r.querySelector('.br_res').value, name: r.querySelector('b').textContent }));
+  if (!items.length) return toast('Tick at least one case', true);
+  const tie = items.find(i => !i.result);
+  if (tie) return toast(`Choose In favor or Against for ${tie.name}`, true);
+  btn.textContent = 'Writing… (about 30 seconds)';
+  run(async () => {
+    const r = await api('draftBatchBoardReport', { items: items.map(({ case_id, result }) => ({ case_id, result })) });
+    S.batchRecipients = r.recipients || [];
+    openModal(`<h3>Board Report — draft</h3>
+      ${r.ai_ok ? `<div class="infobox" style="margin-bottom:10px"><b>Please review.</b> ${r.counts.total} case${r.counts.total === 1 ? '' : 's'}: ${r.counts.favor} in favor, ${r.counts.against} against. Names, dates and vote counts come straight from the app; the short summaries were written by the AI from each case’s summary — check them before sending.</div>`
+        : `<div class="warnbox" style="margin-bottom:10px">${esc(r.ai_error)}</div>`}
+      <textarea id="br_text" style="width:100%;min-height:380px;font-size:14px;line-height:1.45">${esc(r.draft)}</textarea>
+      <div class="hint" style="margin-top:6px">Open email starts a message BCC’d to ${S.batchRecipients.length} Board member${S.batchRecipients.length === 1 ? '' : 's'} and synopsis users. Long reports are copied for you to paste in.</div>
+      <div class="mfoot"><button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="batchReportModal()">← Back</button>
+        <button class="btn" onclick="copyBatchReport()">Copy</button><button class="btn pri" onclick="emailBatchReport()">✉ Open email to the Board</button></div>`);
+  }, btn).finally(() => { if (document.body.contains(btn)) btn.textContent = 'Write draft'; });
+}
+function batchReportParts(){
+  const text = val('br_text'), m = text.match(/^Subject:\s*(.*)\n+/);
+  return { text, subject: m ? m[1].trim() : 'Amicus Committee Report to the Board', body: m ? text.slice(m[0].length) : text };
+}
+function copyBatchReport(){
+  const { text } = batchReportParts();
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Report copied'), () => toast('Select the text and copy it', true));
+  else toast('Select the text and copy it', true);
+}
+function emailBatchReport(){
+  const { subject, body } = batchReportParts();
+  let mailBody = body;
+  if (body.length > 1800) {                       // long emails don't fit in a mail link — copy instead
+    if (navigator.clipboard) navigator.clipboard.writeText(body);
+    mailBody = '(The report has been copied — paste it here.)';
+    toast('Report copied — paste it into the email');
+  }
+  window.location.href = `mailto:?bcc=${encodeURIComponent((S.batchRecipients || []).join(','))}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(mailBody)}`;
+}
 
 const CASE_FIELDS = ['case_name','court','court_no','app_cite','district','pla_granted','appellant','vote_deadline','issues','summary','requester_name','requester_firm','requester_contact','date_received','facts_notes'];
 function caseModal(id, typeOverride, carry, info){

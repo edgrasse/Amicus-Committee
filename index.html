@@ -258,10 +258,12 @@ td.anote{max-width:260px;font-size:13px;white-space:pre-wrap}
    days after the PLA was granted, moved past weekends / court holidays;
    appellee → "Defendant is appellee", no date. Shown on Case Review cards; the
    Worker puts it in board reports and the Tracker (Session 11; no database change).
+   v1.12.0: Generate Board Report is now a short cover email (PLA dates at the
+   top, each case with its committee vote; no AI summaries) (Worker Session 12).
    No keys in this file. Every permission is enforced by the Worker;
    hiding buttons here is only for convenience.
    ============================================================ */
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const BUILD_DATE  = 'Dec 8, 2026';
 // Court choices (the field also accepts typed text for anything else)
 const COURTS = ['Illinois Supreme Court', 'Illinois Appellate Court', 'U.S. Supreme Court',
@@ -952,13 +954,12 @@ function draftBatchReport(btn){
   if (!items.length) return toast('Tick at least one case', true);
   const tie = items.find(i => !i.result);
   if (tie) return toast(`Choose In favor or Against for ${tie.name}`, true);
-  btn.textContent = 'Writing… (about 30 seconds)';
+  btn.textContent = 'Writing…';
   run(async () => {
     const r = await api('draftBatchBoardReport', { items: items.map(({ case_id, result }) => ({ case_id, result })) });
     S.batchRecipients = r.recipients || [];
     openModal(`<h3>Board Report — draft</h3>
-      ${r.ai_ok ? `<div class="infobox" style="margin-bottom:10px"><b>Please review.</b> ${r.counts.total} case${r.counts.total === 1 ? '' : 's'}: ${r.counts.favor} in favor, ${r.counts.against} against. Names, dates and vote counts come straight from the app; the short summaries were written by the AI from each case’s summary — check them before sending.</div>`
-        : `<div class="warnbox" style="margin-bottom:10px">${esc(r.ai_error)}</div>`}
+      <div class="infobox" style="margin-bottom:10px">${r.counts.total} case${r.counts.total === 1 ? '' : 's'}: ${r.counts.favor} in favor, ${r.counts.against} against. Names, dates and vote counts come straight from the app. Edit anything before sending.</div>
       <textarea id="br_text" style="width:100%;min-height:380px;font-size:14px;line-height:1.45">${esc(r.draft)}</textarea>
       <div class="hint" style="margin-top:6px">Open email starts a message BCC’d to ${S.batchRecipients.length} Board member${S.batchRecipients.length === 1 ? '' : 's'} and synopsis users. Long reports are copied for you to paste in.</div>
       <div class="mfoot"><button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="batchReportModal()">← Back</button>

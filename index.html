@@ -39,6 +39,10 @@ header{background:var(--navy);color:#fff}
 .hbtn{background:transparent;border:1px solid #4d6390;color:#fff;border-radius:7px;padding:6px 10px;font-size:13px}
 @media(max-width:600px){.hdr .sp{display:none}.hdr .who{text-align:left;flex-basis:100%}}
 .hbtn:hover{background:var(--navy-2)}
+/* v1.14.0: title bar + tab bar stay at the top while scrolling (below modals, which are z-index 50) */
+.topbar{position:sticky;top:0;z-index:40;box-shadow:0 2px 6px rgba(15,23,42,.18)}
+body.scrolled .hdr .who, body.scrolled .hdr .sub{display:none}
+@media(max-width:600px){body.scrolled .hdr{padding:6px 16px;gap:8px}body.scrolled .hdr img{width:30px;height:30px}body.scrolled .hdr h1{font-size:16px}body.scrolled .hbtn{display:none}}
 nav{background:var(--navy-2)}
 .tabs{max-width:1200px;margin:0 auto;padding:0 16px;display:flex;gap:4px;overflow-x:auto}
 .tab{background:none;border:none;color:#c9d3e6;padding:11px 14px;border-bottom:3px solid transparent;white-space:nowrap;font-size:14px}
@@ -267,10 +271,14 @@ td.anote{max-width:260px;font-size:13px;white-space:pre-wrap}
    Review, and add / remove PDFs on Board Review. Installable app: manifest.
    webmanifest (start_url index.html), icon-192/512.png, sw.js icons cache-first.
    App only; Worker stays Session 12.
+   v1.14.0: Status Board cards made from a case show a short Case Summary (AI on
+   Board approval; Chair edits / "Draft from the case") and the case's citation,
+   PLA date, appellant and brief due date. Title bar + tabs stay at the top while
+   scrolling (compact on phones). Worker Session 13; run Amicus_v1.14.0_Migration.sql.
    No keys in this file. Every permission is enforced by the Worker;
    hiding buttons here is only for convenience.
    ============================================================ */
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const BUILD_DATE  = 'Dec 11, 2026';
 // Court choices (the field also accepts typed text for anything else)
 const COURTS = ['Illinois Supreme Court', 'Illinois Appellate Court', 'U.S. Supreme Court',
@@ -495,7 +503,7 @@ function renderShell(){
   if (S.tab === 'board' && S.board) body = renderBoard();
   if (S.tab === 'users' && S.users) body = renderUsers();
   return `
-  <header><div class="hdr">
+  <div class="topbar"><header><div class="hdr">
     <img src="${ICON}" alt="">
     <div><h1>IDC Amicus Committee</h1><div class="sub">Illinois Defense Counsel</div></div>
     <div class="sp"></div>
@@ -504,7 +512,7 @@ function renderShell(){
     <button class="hbtn" onclick="changePasswordModal()">Password</button>
     <button class="hbtn" onclick="signOut()">Sign out</button>
   </div></header>
-  <nav><div class="tabs">${tabs.map(([k,l]) => `<button class="tab ${S.tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('')}</div></nav>
+  <nav><div class="tabs">${tabs.map(([k,l]) => `<button class="tab ${S.tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('')}</div></nav></div>
   <main>${renewalBanner()}${body}</main>
   <footer>IDC Amicus Committee app v${APP_VERSION} · Build ${BUILD_DATE} · Questions or access problems? Contact the Committee Chair.</footer>`;
 }
@@ -1238,9 +1246,9 @@ function boardEntryBody(b, ix, ups){
   const hist = `<div class="sec"><h4>Status history</h4><div class="hist" style="background:none"><ul>${[...ups].reverse().map(u => `<li><span class="d">${fmtDate(u.entry_date)} · ${who(u)}</span>${esc(u.note)}</li>`).join('') || '<li class="muted">No updates yet.</li>'}</ul></div>
     ${ed ? `<div class="addc"><input type="text" id="su_${b.id}" placeholder="New status update…" onkeydown="if(event.key==='Enter')addStatus('${b.id}',this.nextElementSibling)"><button class="btn sm pri" onclick="addStatus('${b.id}',this)">Add</button></div>`
          : (b.decided ? '' : '<div class="hint" style="margin-top:6px">Only the Chair and the assigned author(s) can add updates.</div>')}</div>`;
-  const left = b.decided
+  const left = caseSummarySec(b) + (b.decided
     ? txt('Synopsis of Argument', b.synopsis) + txt('Opinion Summary', b.opinion_summary) + txt('Outcome Analysis', b.outcome_analysis)
-    : txt('Synopsis of Argument', b.synopsis) + docsSec('Documents', others);
+    : txt('Synopsis of Argument', b.synopsis) + docsSec('Documents', others));
   const rightCol = b.decided ? docsSec('Opinion', ops.map(d => docRow(d, ''))) + docsSec('Other documents', others) + hist : hist;
   const btns = [
     isChair() ? `<button class="btn sm" onclick="boardModal('${b.id}')">Edit</button>` : '',
@@ -1250,6 +1258,26 @@ function boardEntryBody(b, ix, ups){
   ].join('');
   return `<div class="cbody"><div>${left}</div><div>${rightCol}</div>${btns ? `<div class="chairbar"><span class="lbl">Actions:</span>${btns}</div>` : ''}
     ${entryCommentsHtml(b)}</div>`;
+}
+
+/* ---- v1.14.0: short Case Summary + case details (read live from the case) on Status Board cards ---- */
+function caseSummarySec(b){
+  const ci = b.case_id ? ((S.board && S.board.caseInfo) || []).find(x => x.case_id === b.case_id) : null;
+  if (!ci && !b.case_summary) return '';
+  const rows = [];
+  if (ci) {
+    if (ci.app_cite) rows.push(['Appellate citation', esc(ci.app_cite) + (ci.district ? ' (' + esc(ci.district) + ')' : '')]);
+    if (ci.case_type === 'pla' && ci.pla_granted) rows.push(['PLA granted', fmtDate(ci.pla_granted)]);
+    if (ci.case_type === 'request' && ci.date_received) rows.push(['Request received', fmtDate(ci.date_received)]);
+    if (ci.appellant) rows.push(['Appellant', esc(ci.appellant)]);
+    if (ci.due && !b.decided && !b.filed_on) rows.push(['IDC brief due', ci.due.status === 'appellee'
+      ? 'Defendant is the appellee — no due date yet'
+      : `<b>${fmtDate(ci.due.date)}</b>${ci.due.source === 'calculated' ? ' <span class="muted">(35 days after the PLA was granted)</span>' : ''}`]);
+  }
+  const body = b.case_summary ? `<div class="summary">${esc(b.case_summary)}</div>`
+    : `<div class="hint">${isChair() ? 'No case summary yet — use <b>Edit</b> → <b>Draft from the case</b>.' : 'Not added yet.'}</div>`;
+  return `<div class="sec"><h4>Case Summary</h4>${body}
+    ${rows.length ? `<dl class="kv" style="margin-top:8px">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}</div>`;
 }
 
 /* ---- v1.9.0: comments on Status Board cases — anyone signed in; edit own; Chair deletes ---- */
@@ -1283,7 +1311,7 @@ function addStatus(boardId, btn){
   const el = $('#su_' + boardId), note = el.value.trim(); if (!note) return;
   run(async () => { await api('addStatusUpdate', { board_id: boardId, note }); el.value = ''; S.board = await api('getBoard'); render(true); toast('Status updated'); }, btn);
 }
-const BOARD_FIELDS = ['case_name','court','court_no','authors_text','filed_on','synopsis','result','decision_cite','decision_date','opinion_summary','outcome_analysis'];
+const BOARD_FIELDS = ['case_name','court','court_no','authors_text','filed_on','case_summary','synopsis','result','decision_cite','decision_date','opinion_summary','outcome_analysis'];
 async function boardModal(id){
   const b = id ? S.board.board.find(x => x.id === id) : { decided: false };
   if (!S.users) { try { S.users = await api('listUsers'); } catch(e){ return toast(e.message, true); } }
@@ -1297,6 +1325,9 @@ async function boardModal(id){
       ${inp('authors_text','Author(s) as displayed','full')}
       <div class="full"><div class="hint" style="margin-bottom:4px">Author accounts — these people can add status updates:</div>
         <div class="authpick">${accounts.map(u => `<label><input type="checkbox" class="bf_auth" value="${u.id}" ${authorIds.includes(u.id)?'checked':''}> ${esc(u.name)}</label>`).join('')}</div></div>
+      ${id && b.case_id ? `<label class="f full">Case Summary (short — shown on the Status Board)<textarea id="bf_case_summary" style="min-height:90px">${esc(b.case_summary||'')}</textarea>
+        <span><button type="button" class="btn sm" style="margin-top:6px" onclick="draftCaseSummary('${id}',this)">✨ Draft from the case</button>
+        <span class="hint"> Writes 2–3 sentences from the case’s Summary; review before saving.</span></span></label>` : ''}
       ${area('synopsis','Synopsis of Argument')}
       ${!id ? `<label class="f full"><input type="checkbox" id="bf_decided" onchange="document.getElementById('bf_dec_fields').style.display=this.checked?'contents':'none'"> Already decided</label>` : ''}
       <div id="bf_dec_fields" style="display:${b.decided?'contents':'none'}">
@@ -1305,6 +1336,14 @@ async function boardModal(id){
       </div>
     </div>
     <div class="mfoot"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="saveBoard(${id?`'${id}'`:'null'},this)">Save</button></div>`);
+}
+// v1.14.0: AI draft of the short case summary into the Edit form (saved only when the Chair clicks Save)
+function draftCaseSummary(boardId, btn){
+  const el = $('#bf_case_summary');
+  if (el.value.trim() && !confirm('Replace the current case summary with a new draft?')) return;
+  const label = btn.textContent; btn.textContent = 'Drafting…';
+  run(async () => { el.value = (await api('draftCaseSummary', { board_id: boardId })).summary; toast('Draft added — review it, then Save'); }, btn)
+    .finally(() => { if (document.body.contains(btn)) btn.textContent = label; });
 }
 function saveBoard(id, btn){
   const p = {}; BOARD_FIELDS.forEach(k => { const el = document.getElementById('bf_' + k); if (el) p[k] = el.value; });
@@ -1905,6 +1944,11 @@ boot();
 // keep the login fresh while the page stays open
 setInterval(() => { if (S.screen === 'app' && document.visibilityState === 'visible' && !document.getElementById('modal')) refreshSession(); }, 45 * 60 * 1000);
 // service worker (Handbook 5.3) — network-first for the page so updates show right away
+// v1.14.0: compact title bar once the page is scrolled (the bars stay at the top either way)
+window.addEventListener('scroll', () => {          // on past 80px, off near the top (a gap so it doesn't flicker)
+  const y = window.scrollY, on = document.body.classList.contains('scrolled');
+  if (!on && y > 80) document.body.classList.add('scrolled'); else if (on && y < 10) document.body.classList.remove('scrolled');
+}, { passive: true });
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

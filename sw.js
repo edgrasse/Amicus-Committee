@@ -1,6 +1,6 @@
 // IDC Amicus Committee — service worker
 // BUMP CACHE_VERSION ON EVERY DEPLOY (Handbook 5.3) so home-screen apps pick up the new version.
-const CACHE_VERSION = 'amicus-v1.13.0';
+const CACHE_VERSION = 'amicus-v1.14.0';
 // v1.13.0: installable app. Icons are cache-first; the page and manifest stay network-first.
 const ICONS = ['icon-192.png', 'icon-512.png'];
 
